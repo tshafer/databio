@@ -1,0 +1,5 @@
+# Databiologics Configuration
+# This file stores the project paths for easy startup
+
+FRONTEND_PATH=/Users/tomshafer/Projects/databiologics-UI
+BACKEND_PATH=/Users/tomshafer/Projects/databiologics-api

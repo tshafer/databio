@@ -1,0 +1,93 @@
+services:
+  # Database Service
+  db:
+    image: postgres:15-alpine
+    container_name: databiologics-db
+    environment:
+      POSTGRES_DB: databiologics
+      POSTGRES_USER: databiologics
+      POSTGRES_PASSWORD: databiologics123
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-db:/docker-entrypoint-initdb.d
+    networks:
+      - databiologics-network
+    restart: unless-stopped
+
+  # Backend API Service
+  backend:
+    build:
+      context: ./databiologics-api
+      dockerfile: ../Dockerfile.backend
+    container_name: databiologics-backend
+    environment:
+      - RAILS_ENV=development
+      - DATABASE_URL=postgresql://databiologics:databiologics123@db:5432/databiologics
+      - PORT=21001
+      - ENABLE_SHORT_LINKS=true
+      - LEGACY_DB_HOST=127.0.0.1
+      - LEGACY_DB_NAME=dbio_legacy_dev
+      - LEGACY_DB_PWD=
+      - LEGACY_DB_USERNAME=root
+      - RAILS_DB_HOST=db
+      - RAILS_DB_USER=databiologics
+      - RAILS_DB_PWD=databiologics123
+      - RAILS_DB_NAME=databiologics
+      - AWS_REGION=us-east-1
+      - CONTRACTS_CONSENT_BUCKET_NAME=db-contracts
+      - STUDY_CONSENT_BUCKET_NAME=db-consents
+      - STUDY_CONSENT_TEMPLATES_BUCKET_NAME=db-consent-templates
+      - PRODUCTION_TABLEAU_CLIENT_ID=0f551bfe-2da5-4f9a-8269-cfb55ad8a9e1
+      - PRODUCTION_TABLEAU_SECRET_ID=033c64ad-78e4-458d-8b00-322a1d2c54d7
+      - PRODUCTION_TABLEAU_SECRET_VALUE=jKigr3sidwS1AJtW3XT+NUofg3IoStaT4Om56lA1U14=
+      - STAGING_TABLEAU_CLIENT_ID=b5b0255b-778b-49e1-903f-d8f80f9cfe70
+      - STAGING_TABLEAU_SECRET_ID=d4ee10ea-2677-4848-990c-7e2cacb8c8e1
+      - STAGING_TABLEAU_SECRET_VALUE=6lUBYh6o8mNr+xFvr1JFekNF0xjWMIgDdH8traZ2M7w=
+      - ELASTIC_APM_ENABLED=false
+      - AUTH_DB_PWD=dev
+      - AUTHN_URL=http://localhost:21001
+      - IMPACT_DEV_BYPASS_TOKEN=dataBiologicsDEVteam
+    ports:
+      - "21001:21001"
+    volumes:
+      - ./databiologics-api:/app
+      - /app/tmp
+      - /app/log
+    working_dir: /app/applications/data_biologics
+    depends_on:
+      - db
+    networks:
+      - databiologics-network
+    restart: unless-stopped
+    command: ["sh", "-c", "cd /app/applications/data_biologics && echo 'Starting Rails application...' && bundle exec rails s -p 21001 -b 0.0.0.0"]
+
+  # Frontend UI Service
+  frontend:
+    build:
+      context: ./databiologics-UI
+      dockerfile: ../Dockerfile.frontend
+    container_name: databiologics-frontend
+    environment:
+      - NODE_ENV=development
+      - REACT_APP_API_URL=http://localhost:21001
+      - CHOKIDAR_USEPOLLING=true
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./databiologics-UI:/app
+      - /app/node_modules
+    depends_on:
+      - backend
+    networks:
+      - databiologics-network
+    restart: unless-stopped
+    command: ["/app/start-frontend.sh"]
+
+volumes:
+  postgres_data:
+
+networks:
+  databiologics-network:
+    driver: bridge

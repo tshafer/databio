@@ -1,0 +1,27 @@
+# Frontend UI Dockerfile
+FROM node:16.16.0-alpine
+
+# Install curl for health checks
+RUN apk add --no-cache curl
+
+# Set the working directory in the container.
+WORKDIR /app
+
+# Copy the root package.json and yarn.lock for dependency caching.
+COPY package.json yarn.lock ./
+
+# Copy the entire packages folder (and any other relevant folders).
+COPY packages ./packages
+
+# Install dependencies across the entire monorepo (skip husky install in Docker)
+RUN yarn install --frozen-lockfile --ignore-scripts && yarn cache clean
+
+# Expose port
+EXPOSE 3000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+  CMD curl -f http://localhost:3000 || exit 1
+
+# Start the main development server (dbio-impact app)
+CMD ["yarn", "dbio-impact", "start"]

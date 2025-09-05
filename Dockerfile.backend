@@ -1,0 +1,50 @@
+# Backend API Dockerfile
+FROM ruby:2.7.3-slim
+
+# Install system dependencies
+RUN sed -i 's/deb.debian.org/archive.debian.org/g' /etc/apt/sources.list && \
+    sed -i 's/security.debian.org/archive.debian.org/g' /etc/apt/sources.list && \
+    apt-get update && apt-get install -y \
+    build-essential \
+    libpq-dev \
+    libmariadb-dev \
+    libmariadb-dev-compat \
+    curl \
+    git \
+    nodejs \
+    npm \
+    && rm -rf /var/lib/apt/lists/*
+
+# Skip RubyGems update as it requires Ruby 3.2+
+
+# Set working directory
+WORKDIR /app
+
+# Copy the entire application structure first
+COPY . .
+
+# Move to the main Rails application directory
+WORKDIR /app/applications/data_biologics
+
+# Install the Rails application dependencies
+RUN bundle config set --local force_ruby_platform true && \
+    bundle install
+
+# Add foreman and listen to the application Gemfile temporarily
+RUN echo "gem 'foreman'" >> Gemfile && \
+    echo "gem 'listen', '~> 3.3'" >> Gemfile && \
+    bundle install
+
+# Expose port
+EXPOSE 21001
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+  CMD curl -f http://localhost:21001/health || exit 1
+
+# Copy the startup script
+COPY start-backend.sh /app/start.sh
+RUN chmod +x /app/start.sh
+
+# Start the application
+CMD ["/app/start.sh"]
