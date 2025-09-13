@@ -25,6 +25,10 @@ print_error() {
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
+print_warning() {
+    echo -e "${YELLOW}[WARNING]${NC} $1"
+}
+
 # Get the directory where this script is located
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_FILE="$SCRIPT_DIR/.databio-config"
@@ -61,6 +65,37 @@ docker-compose up -d
 print_status "Waiting for containers to start..."
 sleep 10
 
+# Clean up any stale PID files that might cause restart loops
+print_status "Cleaning up stale PID files..."
+docker-compose exec backend rm -f /app/applications/data_biologics/tmp/pids/server.pid 2>/dev/null || true
+
+# Restart backend to ensure clean start
+print_status "Restarting backend to ensure clean start..."
+docker-compose restart backend
+
+# Check if database setup is needed
+if [ ! -f ".database_setup_complete" ]; then
+    print_warning "Database setup not completed. Please run ./setup.sh first."
+    print_status "This will run migrations and set up the database for the first time."
+    exit 1
+fi
+
+# Wait for Keratin AuthN to be ready
+print_status "Waiting for Keratin AuthN to be ready..."
+for i in {1..30}; do
+    if curl -s http://localhost:21003/health >/dev/null 2>&1; then
+        print_success "Keratin AuthN is ready!"
+        break
+    fi
+    if [ $i -eq 30 ]; then
+        print_error "Keratin AuthN failed to start properly. Checking logs..."
+        docker-compose logs keratin_auth --tail=20
+        print_error "Please check the Keratin logs above."
+        exit 1
+    fi
+    sleep 2
+done
+
 # Wait for backend to be ready
 print_status "Waiting for backend to be ready..."
 for i in {1..30}; do
@@ -69,7 +104,10 @@ for i in {1..30}; do
         break
     fi
     if [ $i -eq 30 ]; then
-        print_warning "Backend may not be fully ready yet, but continuing..."
+        print_error "Backend failed to start properly. Checking logs..."
+        docker-compose logs backend --tail=20
+        print_error "Please check the backend logs above and try running ./setup.sh first if this is the first time."
+        exit 1
     fi
     sleep 2
 done
@@ -82,20 +120,30 @@ echo ""
 print_status "Application URLs:"
 echo "  Frontend: http://localhost:3000"
 echo "  Backend API: http://localhost:21001"
+echo "  Keratin AuthN: http://localhost:21003 (Public) / http://localhost:21002 (Admin)"
 echo "  Database: localhost:5432"
+echo "  Redis: localhost:6379"
 
 echo ""
 print_status "Application User Credentials:"
-echo "  SuperAdmin Users (Password: 'Secret'):"
-echo "    • luke@databiologics.com"
-echo "    • leah@databiologics.com"
-echo "    • christina@databiologics.com"
-echo "    • brent@databiologics.com"
-echo "    • jocelyn@databiologics.com"
-echo "    • tiffany@databiologics.com"
+echo "  Provider Users (Password: 'Secret'):"
+echo "    • provider1@example.com"
+echo "    • provider2@example.com"
+echo "    • provider3@example.com"
+echo "    • provider4@example.com"
+echo "    • medicalassistant@example.com"
 echo ""
-echo "  Test User (Password: 'DataSecret'):"
+echo "  Patient Users (Password: 'Secret'):"
+echo "    • patient1@example.com"
+echo "    • patient2@example.com"
+echo "    • patient3@example.com"
+echo "    • patient4@example.com"
+echo ""
+echo "  Test Users (Password: 'DataSecret'):"
 echo "    • kate@example.com"
+echo "    • dorothy@example.com"
+echo "    • mary@example.com"
+echo "    • marty@example.com"
 echo ""
 echo "  Development Bypass Token: dataBiologicsDEVteam"
 echo ""
@@ -104,6 +152,12 @@ echo "  Database User: databiologics"
 echo "  Database Password: databiologics123"
 echo "  Database Name: databiologics"
 echo "  Auth Database Password: dev"
+echo ""
+print_status "Keratin AuthN Credentials:"
+echo "  Admin Username: admin"
+echo "  Admin Password: admin123"
+echo "  Public URL: http://localhost:21003"
+echo "  Admin API URL: http://localhost:21002"
 
 echo ""
 print_status "Useful commands:"
@@ -113,6 +167,13 @@ echo "  Restart: docker-compose restart [service_name]"
 echo "  Shell access: docker-compose exec [service_name] sh"
 
 print_success "Databiologics started successfully!"
+
+echo ""
+print_status "Note: Database migrations are only run during initial setup (./setup.sh)."
+print_status "If you need to run migrations manually, use:"
+print_status "  docker-compose exec backend sh"
+print_status "  cd /app/applications/data_biologics"
+print_status "  bundle exec rails db:migrate RAILS_ENV=development"
 
 # Wait additional time before opening browser
 print_status "Waiting 30 seconds before opening browser..."

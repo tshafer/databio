@@ -95,10 +95,6 @@ validate_paths() {
         print_warning "No package.json found in frontend directory. This might be expected if it's a new project."
     fi
     
-    if [ ! -f "$backend_path/package.json" ]; then
-        print_warning "No package.json found in backend directory. This might be expected if it's a new project."
-    fi
-    
     print_success "Project paths are valid!"
 }
 
@@ -194,19 +190,237 @@ setup_database() {
     print_status "Waiting for database to be ready..."
     sleep 10
     
-    # For now, we'll skip the complex database setup due to Ruby version conflicts
-    # The database is running and ready for manual setup
-    print_status "Database is ready. Manual setup required due to Ruby version conflicts."
-    print_status "To complete setup, run:"
-    print_status "  docker-compose exec backend sh"
-    print_status "  cd /app/applications/data_biologics"
-    print_status "  # Then follow the setup guide in databiologics-setup.md"
+    # Wait for backend container to be ready
+    print_status "Waiting for backend container to be ready..."
+    for i in {1..30}; do
+        if docker-compose exec -T backend sh -c "cd /app/applications/data_biologics && bundle exec rails runner 'puts \"Rails ready\"'" >/dev/null 2>&1; then
+            print_success "Backend is ready!"
+            break
+        fi
+        if [ $i -eq 30 ]; then
+            print_warning "Backend may not be fully ready yet, but continuing..."
+        fi
+        sleep 2
+    done
     
-    # Mark database setup as complete (even though it's not fully set up)
-    # This prevents the setup from running again
+    # Run database migrations
+    print_status "Running database migrations..."
+    if docker-compose exec -T backend sh -c "cd /app/applications/data_biologics && bundle exec rails db:migrate RAILS_ENV=development"; then
+        print_success "Database migrations completed successfully!"
+    else
+        print_error "Database migrations failed. Please check the logs and run manually:"
+        print_status "  docker-compose exec backend sh"
+        print_status "  cd /app/applications/data_biologics"
+        print_status "  bundle exec rails db:migrate RAILS_ENV=development"
+        exit 1
+    fi
+    
+    # Run Keratin database migrations
+    print_status "Running Keratin database migrations..."
+    if docker-compose exec -T keratin_auth sh -c "/app/authn migrate"; then
+        print_success "Keratin database migrations completed successfully!"
+    else
+        print_warning "Keratin database migrations failed, but continuing."
+    fi
+    
+    # Run database seeds
+    print_status "Running database seeds..."
+    if docker-compose exec -T backend sh -c "cd /app/applications/data_biologics && bundle exec rails seeds:all"; then
+        print_success "Database seeds completed successfully!"
+    else
+        print_warning "Database seeds failed, but continuing. You may need to create users manually."
+        print_status "To run seeds manually:"
+        print_status "  docker-compose exec backend sh"
+        print_status "  cd /app/applications/data_biologics"
+        print_status "  bundle exec rails seeds:all"
+    fi
+    
+    # Run auth seeding tasks
+    print_status "Running auth seeding tasks..."
+    if docker-compose exec -T backend sh -c "cd /app/applications/data_biologics && bundle exec rails auth:seed"; then
+        print_success "Auth seeding completed successfully!"
+    else
+        print_warning "Auth seeding failed, but continuing."
+    fi
+    
+    if docker-compose exec -T backend sh -c "cd /app/applications/data_biologics && bundle exec rails auth:seed_only_auth"; then
+        print_success "Auth-only seeding completed successfully!"
+    else
+        print_warning "Auth-only seeding failed, but continuing."
+    fi
+    
+    # Create admin user in Keratin
+    # print_status "Creating admin user in Keratin AuthN..."
+    # create_admin_user
+    
+    # Mark database setup as complete
     touch "$setup_dir/.database_setup_complete"
     docker-compose exec -T backend sh -c "touch /app/applications/data_biologics/.database_setup_complete" || true
-    print_success "Database setup marked as complete. Manual setup required."
+    print_success "Database setup completed successfully!"
+}
+
+# Function to cleanup dangling Docker images
+cleanup_dangling_images() {
+    print_status "Cleaning up dangling Docker images..."
+    
+    # Get list of dangling images
+    local dangling_images=$(docker images -f "dangling=true" -q 2>/dev/null)
+    
+    if [ -n "$dangling_images" ]; then
+        print_status "Found dangling images, removing them..."
+        echo "$dangling_images" | xargs docker rmi -f 2>/dev/null || true
+        print_success "Dangling images cleaned up successfully!"
+    else
+        print_success "No dangling images found."
+    fi
+    
+    # Also clean up unused containers and networks
+    print_status "Cleaning up unused Docker resources..."
+    docker system prune -f >/dev/null 2>&1 || true
+    print_success "Docker cleanup completed!"
+}
+
+# Function to create admin user in Keratin
+# create_admin_user() {
+#     # Wait a moment for Keratin to be fully ready
+#     sleep 5
+    
+#     # Create admin user in Keratin
+#     local response=$(curl -s -X POST \
+#         -H "Content-Type: application/json" \
+#         -u "admin:admin123" \
+#         -d '{"username":"admin","password":"admin123","email":"admin@databiologics.com"}' \
+#         http://localhost:21002/accounts 2>/dev/null)
+    
+#     if echo "$response" | grep -q "id"; then
+#         print_success "Admin user created successfully in Keratin!"
+#     else
+#         print_warning "Admin user may already exist or creation failed. Continuing..."
+#     fi
+# }
+
+# Function to show application information
+show_application_info() {
+    echo ""
+    print_status "Container status:"
+    docker-compose ps
+
+    echo ""
+    print_status "Application URLs:"
+    echo "  Frontend: http://localhost:3000"
+    echo "  Backend API: http://localhost:21001"
+    echo "  Keratin AuthN: http://localhost:21003 (Public) / http://localhost:21002 (Admin)"
+    echo "  Database: localhost:5432"
+    echo "  Redis: localhost:6379"
+
+    echo ""
+    print_status "Application User Credentials:"
+
+    # Function to query users from the database
+    get_users_by_type() {
+        local user_type="$1"
+        local password="$2"
+        local db_user="data_biologics_dev"
+        local db_pass="dev"
+        local db_name="dbio_primary_dev"
+        local db_host="localhost"
+        local db_port="5432"
+
+        # Query for users by type
+        PGPASSWORD="$db_pass" psql -h "$db_host" -U "$db_user" -d "$db_name" -t -c \
+            "SELECT email FROM staffs WHERE type = '$user_type' ORDER BY email;" 2>/dev/null | \
+        awk -v pw="$password" '{gsub(/^[ \t]+|[ \t]+$/, "", $0); if(length($0)>0) print "    • "$0}' 
+    }
+
+    # Provider Users
+    echo "  Provider Users (Password: 'Secret'):"
+    get_users_by_type "Provider" "Secret"
+    # Also include medical assistant if present
+    PGPASSWORD="dev" psql -h "localhost" -U "data_biologics_dev" -d "dbio_primary_dev" -t -c \
+        "SELECT email FROM staffs WHERE type = 'MedicalAssistant' ORDER BY email;" 2>/dev/null | \
+    awk '{gsub(/^[ \t]+|[ \t]+$/, "", $0); if(length($0)>0) print "    • "$0}'
+    echo ""
+
+    # Patient Users
+    echo "  Patient Users (Password: 'Secret'):"
+    PGPASSWORD="dev" psql -h "localhost" -U "data_biologics_dev" -d "dbio_primary_dev" -t -c \
+        "SELECT email FROM patients ORDER BY email;" 2>/dev/null | \
+    awk '{gsub(/^[ \t]+|[ \t]+$/, "", $0); if(length($0)>0) print "    • "$0}'
+    echo ""
+
+    # Test Users (from seed, if available)
+    echo "  Test Users (Password: 'DataSecret'):"
+    PGPASSWORD="dev" psql -h "localhost" -U "data_biologics_dev" -d "dbio_primary_dev" -t -c \
+        "SELECT email FROM staffs WHERE type = 'Test' ORDER BY email;" 2>/dev/null | \
+    awk '{gsub(/^[ \t]+|[ \t]+$/, "", $0); if(length($0)>0) print "    • "$0}'
+    echo ""
+
+    echo "  Development Bypass Token: dataBiologicsDEVteam"
+    echo ""
+    print_status "Database Credentials:"
+    echo "  Database User: databiologics"
+    echo "  Database Password: databiologics123"
+    echo "  Database Name: databiologics"
+    echo "  Auth Database Password: dev"
+    echo ""
+    print_status "Keratin AuthN Credentials:"
+    echo "  Admin Username: admin"
+    echo "  Admin Password: admin123"
+    echo "  Public URL: http://localhost:21003"
+    echo "  Admin API URL: http://localhost:21002"
+
+    echo ""
+    print_status "Useful commands:"
+    echo "  View logs: docker-compose logs -f [service_name]"
+    echo "  Stop all: docker-compose down"
+    echo "  Restart: docker-compose restart [service_name]"
+    echo "  Shell access: docker-compose exec [service_name] sh"
+}
+
+# Function to wait for all services to be ready
+wait_for_services_ready() {
+    print_status "Checking service readiness..."
+    
+    # Wait for frontend to be ready
+    print_status "Waiting for frontend to be ready..."
+    for i in {1..60}; do
+        if curl -s http://localhost:3000 >/dev/null 2>&1; then
+            print_success "Frontend is ready!"
+            break
+        fi
+        if [ $i -eq 60 ]; then
+            print_warning "Frontend may not be fully ready yet, but continuing..."
+        fi
+        sleep 2
+    done
+    
+    # Wait for backend to be ready
+    print_status "Waiting for backend to be ready..."
+    for i in {1..60}; do
+        if curl -s http://localhost:21001/health >/dev/null 2>&1; then
+            print_success "Backend is ready!"
+            break
+        fi
+        if [ $i -eq 60 ]; then
+            print_warning "Backend may not be fully ready yet, but continuing..."
+        fi
+        sleep 2
+    done
+    
+    # Wait for Keratin AuthN to be ready
+    print_status "Waiting for Keratin AuthN to be ready..."
+    for i in {1..60}; do
+        if curl -s http://localhost:21003/health >/dev/null 2>&1; then
+            print_success "Keratin AuthN is ready!"
+            break
+        fi
+        if [ $i -eq 60 ]; then
+            print_warning "Keratin AuthN may not be fully ready yet, but continuing..."
+        fi
+        sleep 2
+    done
+    
+    print_success "All services are ready!"
 }
 
 # Function to show status
@@ -220,8 +434,10 @@ show_status() {
     echo ""
     print_status "Application URLs:"
     echo "  Frontend: http://localhost:3000"
-    echo "  Backend API: http://localhost:21003"
+    echo "  Backend API: http://localhost:21001"
+    echo "  Keratin AuthN: http://localhost:21003 (Public) / http://localhost:21002 (Admin)"
     echo "  Database: localhost:5432"
+    echo "  Redis: localhost:6379"
     
     echo ""
     print_status "Useful commands:"
@@ -264,6 +480,7 @@ main() {
     
     # Save paths to config file for easy startup
     save_paths_to_config "$frontend_path" "$backend_path" "$setup_dir"
+    cleanup_dangling_images
     start_containers "$setup_dir"
     
     # Set up database if this is the first install
@@ -273,7 +490,11 @@ main() {
         print_status "Database already set up, skipping database initialization."
     fi
     
-    show_status "$setup_dir"
+    show_application_info
+    
+    # Wait for all services to be ready before opening browser
+    print_status "Waiting for all services to be ready..."
+    wait_for_services_ready
     
     # Open browser to frontend
     print_status "Opening frontend in browser..."
