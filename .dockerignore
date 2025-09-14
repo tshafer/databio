@@ -1,0 +1,15 @@
+# Ignore unnecessary files for Docker build
+node_modules
+.git
+*.log
+*.tmp
+.DS_Store
+.env
+*.md
+!start-backend.sh
+!start-frontend.sh
+databiologics-UI/node_modules
+databiologics-UI/.git
+databiologics-UI/*.log
+databiologics-UI/*.tmp
+databiologics-UI/.DS_Store

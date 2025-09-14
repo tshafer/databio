@@ -1,9 +1,10 @@
 # Databiologics Docker Setup
 
-This setup provides a complete Docker environment for the Databiologics project with three containers:
+This setup provides a complete Docker environment for the Databiologics project with multiple services:
 - **Database**: PostgreSQL 15
-- **Backend**: Node.js API server
-- **Frontend**: React/Node.js UI application
+- **Authentication**: Keratin AuthN server
+- **Backend**: Rails API server
+- **UI Modules**: Individual React applications for different user interfaces
 
 ## Prerequisites
 
@@ -51,34 +52,88 @@ setup.bat C:\path\to\databiologics-UI C:\path\to\databiologics-api
 5. **Builds Containers**: Creates Docker images for frontend and backend
 6. **Starts Services**: Launches all three containers with proper networking
 
+## Application URLs & Access
+
+### UI Modules (Frontend Applications)
+| Module | URL | Purpose | Supported User Roles |
+|--------|-----|---------|---------------------|
+| **Impact Dashboard** | http://localhost:3000 | Impact tracking and analytics | ✅ Staff, SuperAdmin, InsightsUser<br>❌ Patient, AccessUser |
+| **Super Admin** | http://localhost:3001 | Administrative interface | ✅ SuperAdmin, Staff<br>❌ Patient, AccessUser, InsightsUser |
+| **Patient Portal** | http://localhost:3002 | Patient portal | ✅ Patient<br>❌ Staff, SuperAdmin, AccessUser, InsightsUser |
+| **Access Management** | http://localhost:3003 | Access management | ✅ AccessUser, Staff, SuperAdmin<br>❌ Patient, InsightsUser |
+
+### Backend Services
+| Service | URL | Purpose |
+|---------|-----|---------|
+| **Rails API** | http://localhost:21003 | Main application API |
+| **Keratin AuthN (Public)** | http://localhost:21001 | Authentication endpoints |
+| **Keratin AuthN (Admin)** | http://localhost:21002 | Admin API for user management |
+
+### Database & Infrastructure
+| Service | Connection | Purpose |
+|---------|------------|---------|
+| **PostgreSQL** | localhost:5432 | Main application database |
+| **Redis** | localhost:6379 | Caching and session storage |
+
+## User Credentials
+
+### Application Users (Login to UI modules)
+| User Type | Email | Password | Role | Access |
+|-----------|-------|----------|------|--------|
+| **Provider** | provider1@example.com | Secret | Staff | All modules except Patient |
+| **Provider** | provider2@example.com | Secret | Staff | All modules except Patient |
+| **Provider** | provider3@example.com | Secret | Staff | All modules except Patient |
+| **Provider** | provider4@example.com | Secret | Staff | All modules except Patient |
+| **Medical Assistant** | medicalassistant@example.com | Secret | Staff | All modules except Patient |
+| **Patient** | patient1@example.com | Secret | Patient | Patient portal only |
+| **Patient** | patient2@example.com | Secret | Patient | Patient portal only |
+| **Patient** | patient3@example.com | Secret | Patient | Patient portal only |
+| **Patient** | patient4@example.com | Secret | Patient | Patient portal only |
+
+### Auth-Only Users (API access)
+| Email | Password | Purpose |
+|-------|----------|---------|
+| kate@example.com | DataSecret | Development/Testing |
+| dorothy@example.com | DataSecret | Development/Testing |
+| mary@example.com | DataSecret | Development/Testing |
+| marty@example.com | DataSecret | Development/Testing |
+
+### System Credentials
+| Service | Username | Password | Purpose |
+|---------|----------|----------|---------|
+| **Keratin AuthN Admin** | admin | admin123 | User management |
+| **PostgreSQL** | data_biologics_dev | dev | Database access |
+| **Development Bypass** | - | dataBiologicsDEVteam | API bypass token |
+
 ## Container Details
 
 ### Database Container (`databiologics-db`)
 - **Image**: PostgreSQL 15 Alpine
 - **Port**: 5432
-- **Database**: databiologics
-- **User**: databiologics
-- **Password**: databiologics123
+- **Database**: data_bio_auth_dev
+- **User**: data_biologics_dev
+- **Password**: dev
 - **Volume**: Persistent data storage
 
+### Authentication Container (`databiologics-keratin`)
+- **Image**: keratin/authn-server:latest
+- **Ports**: 21001 (public), 21002 (admin)
+- **Purpose**: User authentication and session management
+- **Database**: Uses same PostgreSQL instance
+
 ### Backend Container (`databiologics-backend`)
-- **Base**: Node.js 18 Alpine
-- **Port**: 3001
-- **Environment**: Development mode with hot reload
+- **Base**: Rails application
+- **Port**: 21003
+- **Environment**: Development mode
 - **Volume**: Your API project directory mounted for live updates
 
-### Frontend Container (`databiologics-frontend`)
-- **Base**: Node.js 18 Alpine
-- **Port**: 3000
-- **Environment**: Development mode with hot reload
-- **Volume**: Your UI project directory mounted for live updates
-
-## Accessing Your Application
-
-After setup completes, you can access:
-- **Frontend**: http://localhost:3000
-- **Backend API**: http://localhost:21001
-- **Database**: localhost:5432
+### UI Module Containers
+| Container | Port | Purpose |
+|-----------|------|---------|
+| `databiologics-dbio-impact` | 3000 | Impact tracking interface |
+| `databiologics-dbio-super-admin` | 3001 | Administrative interface |
+| `databiologics-dbio-patient` | 3002 | Patient portal |
+| `databiologics-dbio-access` | 3003 | Access management interface |
 
 ## Useful Commands
 
@@ -87,9 +142,13 @@ After setup completes, you can access:
 # All services
 docker-compose logs -f
 
-# Specific service
-docker-compose logs -f frontend
+# Specific services
+docker-compose logs -f dbio-impact
+docker-compose logs -f dbio-super-admin
+docker-compose logs -f dbio-patient
+docker-compose logs -f dbio-access
 docker-compose logs -f backend
+docker-compose logs -f keratin_auth
 docker-compose logs -f db
 ```
 
@@ -98,28 +157,38 @@ docker-compose logs -f db
 # Stop all services
 docker-compose down
 
-# Restart a specific service
-docker-compose restart frontend
+# Start specific UI module
+docker-compose up -d dbio-super-admin
 
-# Rebuild and restart
+# Restart a specific service
+docker-compose restart dbio-impact
+
+# Rebuild and restart all
 docker-compose up --build
 
 # Access container shell
-docker-compose exec frontend sh
+docker-compose exec dbio-super-admin sh
 docker-compose exec backend sh
-docker-compose exec db psql -U databiologics -d databiologics
+docker-compose exec keratin_auth sh
+docker-compose exec db psql -U data_biologics_dev -d data_bio_auth_dev
 ```
 
 ### Database Management
 ```bash
-# Connect to database
-docker-compose exec db psql -U databiologics -d databiologics
+# Connect to main application database
+docker-compose exec db psql -U data_biologics_dev -d dbio_primary_dev
 
-# Backup database
-docker-compose exec db pg_dump -U databiologics databiologics > backup.sql
+# Connect to authentication database
+docker-compose exec db psql -U data_biologics_dev -d data_bio_auth_dev
+
+# Backup main database
+docker-compose exec db pg_dump -U data_biologics_dev dbio_primary_dev > backup.sql
+
+# Backup auth database
+docker-compose exec db pg_dump -U data_biologics_dev data_bio_auth_dev > auth_backup.sql
 
 # Restore database
-docker-compose exec -T db psql -U databiologics -d databiologics < backup.sql
+docker-compose exec -T db psql -U data_biologics_dev -d dbio_primary_dev < backup.sql
 ```
 
 ## Environment Configuration

@@ -32,10 +32,11 @@ services:
   # Keratin AuthN Service
   keratin_auth:
     image: keratin/authn-server:latest
+    platform: linux/amd64
     container_name: databiologics-keratin
     ports:
-      - "21002:3000"  # Admin API port
-      - "21003:21003" # Public port
+      - "21002:3000"  # Admin API port  
+      - "21001:21003" # Public port (mapped to 21001 for frontend)
     environment:
       - APP_DOMAINS=localhost,127.0.0.1,localhost:3000
       - AUTHN_URL=http://localhost:21003
@@ -62,7 +63,7 @@ services:
     environment:
       - RAILS_ENV=development
       - DATABASE_URL=postgresql://data_biologics_dev:dev@db:5432/dbio_primary_dev
-      - PORT=21001
+      - PORT=21003
       - ENABLE_SHORT_LINKS=true
       - LEGACY_DB_HOST=127.0.0.1
       - LEGACY_DB_NAME=dbio_legacy_dev
@@ -92,14 +93,14 @@ services:
       - KERATIN_AUTH_USER=admin
       - KERATIN_AUTH_PWD=admin123
       - KERATIN_AUTH_SCHEME=http
-      - KERATIN_AUTH_HOST=localhost
-      - KERATIN_AUTH_PORT=21002
+      - KERATIN_AUTH_HOST=keratin_auth
+      - KERATIN_AUTH_PORT=3000
       - KERATIN_AUTH_PATH=
       # Redis Configuration
       - REDIS_URL=redis://redis:6379/0
-      - RAILS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+      - RAILS_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://127.0.0.1:3000,http://127.0.0.1:3001,http://127.0.0.1:3002,http://127.0.0.1:3003
     ports:
-      - "21001:21001"
+      - "21003:21003"
     volumes:
       - ./databiologics-api:/app
       - /app/tmp
@@ -111,18 +112,19 @@ services:
     networks:
       - databiologics-network
     restart: unless-stopped
-    command: ["sh", "-c", "cd /app/applications/data_biologics && rm -f tmp/pids/server.pid && bundle exec rails s -p 21001 -b 0.0.0.0"]
+    command: ["sh", "-c", "cd /app/applications/data_biologics && rm -f tmp/pids/server.pid && bundle exec rails s -p 21003 -b 0.0.0.0"]
 
-  # Frontend UI Service
-  frontend:
+  # UI Modules - Individual Services
+  dbio-impact:
     build:
       context: ./databiologics-UI
       dockerfile: ../Dockerfile.frontend
-    container_name: databiologics-frontend
+    container_name: databiologics-dbio-impact
     environment:
       - NODE_ENV=development
-      - REACT_APP_API_URL=http://localhost:21001
-      - REACT_APP_AUTH_URL=http://localhost:21003
+      - REACT_APP_STAGE=dev
+      - REACT_APP_API_URL=http://localhost:21003
+      - REACT_APP_AUTH_URL=http://localhost:21001
       - CHOKIDAR_USEPOLLING=true
     ports:
       - "3000:3000"
@@ -135,6 +137,75 @@ services:
       - databiologics-network
     restart: unless-stopped
     command: ["sh", "-c", "yarn workspace @perk-ui/core build && yarn dbio-impact start"]
+
+  dbio-super-admin:
+    build:
+      context: ./databiologics-UI
+      dockerfile: ../Dockerfile.frontend
+    container_name: databiologics-dbio-super-admin
+    environment:
+      - NODE_ENV=development
+      - REACT_APP_STAGE=dev
+      - REACT_APP_API_URL=http://localhost:21003
+      - REACT_APP_AUTH_URL=http://localhost:21001
+      - CHOKIDAR_USEPOLLING=true
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./databiologics-UI:/app
+      - /app/node_modules
+    depends_on:
+      - backend
+    networks:
+      - databiologics-network
+    restart: unless-stopped
+    command: ["sh", "-c", "yarn workspace @perk-ui/core build && yarn dbio-super-admin start"]
+
+  dbio-patient:
+    build:
+      context: ./databiologics-UI
+      dockerfile: ../Dockerfile.frontend
+    container_name: databiologics-dbio-patient
+    environment:
+      - NODE_ENV=development
+      - REACT_APP_STAGE=dev
+      - REACT_APP_API_URL=http://localhost:21003
+      - REACT_APP_AUTH_URL=http://localhost:21001
+      - CHOKIDAR_USEPOLLING=true
+    ports:
+      - "3002:3002"
+    volumes:
+      - ./databiologics-UI:/app
+      - /app/node_modules
+    depends_on:
+      - backend
+    networks:
+      - databiologics-network
+    restart: unless-stopped
+    command: ["sh", "-c", "yarn workspace @perk-ui/core build && yarn dbio-patient start"]
+
+  dbio-access:
+    build:
+      context: ./databiologics-UI
+      dockerfile: ../Dockerfile.frontend
+    container_name: databiologics-dbio-access
+    environment:
+      - NODE_ENV=development
+      - REACT_APP_STAGE=dev
+      - REACT_APP_API_URL=http://localhost:21003
+      - REACT_APP_AUTH_URL=http://localhost:21001
+      - CHOKIDAR_USEPOLLING=true
+    ports:
+      - "3003:3003"
+    volumes:
+      - ./databiologics-UI:/app
+      - /app/node_modules
+    depends_on:
+      - backend
+    networks:
+      - databiologics-network
+    restart: unless-stopped
+    command: ["sh", "-c", "yarn workspace @perk-ui/core build && yarn dbio-access start"]
 
 volumes:
   postgres_data:

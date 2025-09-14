@@ -83,7 +83,7 @@ fi
 # Wait for Keratin AuthN to be ready
 print_status "Waiting for Keratin AuthN to be ready..."
 for i in {1..30}; do
-    if curl -s http://localhost:21003/health >/dev/null 2>&1; then
+    if curl -s http://localhost:21001/session >/dev/null 2>&1; then
         print_success "Keratin AuthN is ready!"
         break
     fi
@@ -99,7 +99,7 @@ done
 # Wait for backend to be ready
 print_status "Waiting for backend to be ready..."
 for i in {1..30}; do
-    if curl -s http://localhost:21001 >/dev/null 2>&1; then
+    if curl -s http://localhost:21003/health_check >/dev/null 2>&1; then
         print_success "Backend is ready!"
         break
     fi
@@ -117,12 +117,22 @@ print_status "Container status:"
 docker-compose ps
 
 echo ""
-print_status "Application URLs:"
-echo "  Frontend: http://localhost:3000"
-echo "  Backend API: http://localhost:21001"
-echo "  Keratin AuthN: http://localhost:21003 (Public) / http://localhost:21002 (Admin)"
-echo "  Database: localhost:5432"
-echo "  Redis: localhost:6379"
+print_status "🎯 Application URLs & Access:"
+echo ""
+echo "  📱 UI Modules (Frontend Applications):"
+echo "    • Impact Dashboard:    http://localhost:3000  ✅ Staff, SuperAdmin, InsightsUser"
+echo "    • Super Admin:         http://localhost:3001  ✅ SuperAdmin, Staff"
+echo "    • Patient Portal:      http://localhost:3002  ✅ Patient only"
+echo "    • Access Management:   http://localhost:3003  ✅ AccessUser, Staff, SuperAdmin"
+echo ""
+echo "  🔧 Backend Services:"
+echo "    • Rails API:           http://localhost:21003 (Main API)"
+echo "    • Keratin AuthN:       http://localhost:21001 (Public Auth)"
+echo "    • Keratin Admin API:   http://localhost:21002 (Admin Auth)"
+echo ""
+echo "  🗄️  Infrastructure:"
+echo "    • PostgreSQL:          localhost:5432"
+echo "    • Redis:               localhost:6379"
 
 echo ""
 print_status "Application User Credentials:"
@@ -145,6 +155,13 @@ echo "    • dorothy@example.com"
 echo "    • mary@example.com"
 echo "    • marty@example.com"
 echo ""
+
+echo "  VP AuthN Users (Password: 'DataSecret'):"
+echo "    • kate@vesselpartners.com"
+echo "    • dorothy@vesselpartners.com"
+echo "    • mary@vesselpartners.com"
+echo "    • marty@vesselpartners.com"
+echo ""
 echo "  Development Bypass Token: dataBiologicsDEVteam"
 echo ""
 print_status "Database Credentials:"
@@ -156,7 +173,7 @@ echo ""
 print_status "Keratin AuthN Credentials:"
 echo "  Admin Username: admin"
 echo "  Admin Password: admin123"
-echo "  Public URL: http://localhost:21003"
+echo "  Public URL: http://localhost:21001"
 echo "  Admin API URL: http://localhost:21002"
 
 echo ""
@@ -170,6 +187,28 @@ print_success "Databiologics started successfully!"
 
 echo ""
 print_status "Note: Database migrations are only run during initial setup (./setup.sh)."
+print_status "🚀 Quick Start Guide by User Role:"
+echo ""
+echo "  🏥 Staff Users (Provider/Medical):"
+echo "    • Impact Dashboard          http://localhost:3000"
+echo "      Login: provider1@example.com / Secret"
+echo "      Login: provider2@example.com / Secret"
+echo "      Login: medicalassistant@example.com / Secret"
+echo ""
+echo "  🏥 Patient Users:"
+echo "    • Patient Portal            http://localhost:3002"
+echo "      Login: patient1@example.com / Secret"
+echo "      Login: patient2@example.com / Secret"
+echo ""
+echo "  ⚠️  Special Access (No users currently assigned):"
+echo "    • Super Admin               http://localhost:3001 (requires SuperAdmin role)"
+echo "    • Access Management         http://localhost:3003 (requires AccessUser role)"
+echo ""
+print_status "📚 For complete documentation:"
+echo "  • README.md - Setup and usage instructions"
+echo "  • QUICK_START.md - Quick reference guide"
+echo "  • URLS_AND_CREDENTIALS.md - Complete reference"
+
 print_status "If you need to run migrations manually, use:"
 print_status "  docker-compose exec backend sh"
 print_status "  cd /app/applications/data_biologics"

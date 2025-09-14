@@ -171,6 +171,13 @@ start_containers() {
     print_status "Starting containers..."
     docker-compose up -d
     
+    # Wait for database to be ready
+    print_status "Waiting for database to be ready..."
+    sleep 10
+    
+    # Create Keratin AuthN database before proceeding
+    create_keratin_database
+    
     print_success "Containers started successfully!"
 }
 
@@ -178,6 +185,25 @@ start_containers() {
 is_database_setup() {
     local setup_dir="$1"
     [ -f "$setup_dir/.database_setup_complete" ]
+}
+
+# Function to create Keratin AuthN database
+create_keratin_database() {
+    print_status "Creating Keratin AuthN database..."
+    
+    # Check if database exists
+    local db_exists=$(docker-compose exec -T db psql -U data_biologics_dev -d dbio_primary_dev -t -c "SELECT 1 FROM pg_database WHERE datname = 'data_bio_auth_dev';" 2>/dev/null | tr -d ' \n\r')
+    
+    if [ "$db_exists" = "1" ]; then
+        print_success "Keratin AuthN database already exists!"
+    else
+        print_status "Creating data_bio_auth_dev database..."
+        if docker-compose exec -T db psql -U data_biologics_dev -d dbio_primary_dev -c "CREATE DATABASE data_bio_auth_dev OWNER data_biologics_dev;" >/dev/null 2>&1; then
+            print_success "Keratin AuthN database created successfully!"
+        else
+            print_warning "Keratin AuthN database creation failed, but continuing."
+        fi
+    fi
 }
 
 # Function to set up the database
@@ -215,9 +241,10 @@ setup_database() {
         exit 1
     fi
     
+    
     # Run Keratin database migrations
     print_status "Running Keratin database migrations..."
-    if docker-compose exec -T keratin_auth sh -c "/app/authn migrate"; then
+    if docker-compose exec -T keratin_auth sh -c "./authn migrate"; then
         print_success "Keratin database migrations completed successfully!"
     else
         print_warning "Keratin database migrations failed, but continuing."
@@ -225,17 +252,21 @@ setup_database() {
     
     # Run database seeds
     print_status "Running database seeds..."
-    if docker-compose exec -T backend sh -c "cd /app/applications/data_biologics && bundle exec rails seeds:all"; then
+    if docker-compose exec -T backend sh -c "cd /app/applications/data_biologics && bundle exec rails db:seed"; then
         print_success "Database seeds completed successfully!"
     else
         print_warning "Database seeds failed, but continuing. You may need to create users manually."
         print_status "To run seeds manually:"
         print_status "  docker-compose exec backend sh"
         print_status "  cd /app/applications/data_biologics"
-        print_status "  bundle exec rails seeds:all"
+        print_status "  bundle exec rails db:seed"
     fi
     
     # Run auth seeding tasks
+    # These tasks create various test users with Keratin AuthN accounts:
+    # - auth:seed: Creates provider/patient users with app records + auth accounts (password: Secret)
+    # - auth:seed_only_auth: Creates auth-only accounts (password: DataSecret) 
+    # - vp_authn:seed: Creates VP AuthN users (password: DataSecret)
     print_status "Running auth seeding tasks..."
     if docker-compose exec -T backend sh -c "cd /app/applications/data_biologics && bundle exec rails auth:seed"; then
         print_success "Auth seeding completed successfully!"
@@ -247,6 +278,30 @@ setup_database() {
         print_success "Auth-only seeding completed successfully!"
     else
         print_warning "Auth-only seeding failed, but continuing."
+    fi
+    
+    # Run VP AuthN seeding task
+    print_status "Running VP AuthN seeding task..."
+    if docker-compose exec -T backend sh -c "cd /app/applications/data_biologics && bundle exec rails vp_authn:seed"; then
+        print_success "VP AuthN seeding completed successfully!"
+    else
+        print_warning "VP AuthN seeding failed, but continuing."
+    fi
+    
+    # Assign SuperAdmin role to provider1@example.com
+    print_status "Assigning SuperAdmin role..."
+    if docker-compose exec -T backend sh -c "cd /app/applications/data_biologics && bundle exec rails runner \"user = User.find_by(email: 'provider1@example.com'); user.vp_authn_roles = ['SuperAdmin']; user.save!; puts 'SuperAdmin role assigned to provider1@example.com'\""; then
+        print_success "SuperAdmin role assigned successfully!"
+    else
+        print_warning "SuperAdmin role assignment failed, but continuing."
+    fi
+    
+    # Assign AccessUser role to provider3@example.com
+    print_status "Assigning AccessUser role..."
+    if docker-compose exec -T backend sh -c "cd /app/applications/data_biologics && bundle exec rails runner \"user = User.find_by(email: 'provider3@example.com'); user.vp_authn_roles = ['AccessUser']; user.save!; puts 'AccessUser role assigned to provider3@example.com'\""; then
+        print_success "AccessUser role assigned successfully!"
+    else
+        print_warning "AccessUser role assignment failed, but continuing."
     fi
     
     # Create admin user in Keratin
@@ -306,68 +361,71 @@ show_application_info() {
     docker-compose ps
 
     echo ""
-    print_status "Application URLs:"
-    echo "  Frontend: http://localhost:3000"
-    echo "  Backend API: http://localhost:21001"
-    echo "  Keratin AuthN: http://localhost:21003 (Public) / http://localhost:21002 (Admin)"
-    echo "  Database: localhost:5432"
-    echo "  Redis: localhost:6379"
+    print_status "🎯 Application URLs & Access:"
+    echo ""
+    echo "  📱 UI Modules (Frontend Applications):"
+    echo "    • Impact Dashboard:    http://localhost:3000  ✅ Staff, SuperAdmin, InsightsUser"
+    echo "    • Super Admin:         http://localhost:3001  ✅ SuperAdmin, Staff"
+    echo "    • Patient Portal:      http://localhost:3002  ✅ Patient only"
+    echo "    • Access Management:   http://localhost:3003  ✅ AccessUser, Staff, SuperAdmin"
+    echo ""
+    echo "  🔧 Backend Services:"
+    echo "    • Rails API:           http://localhost:21003 (Main API)"
+    echo "    • Keratin AuthN:       http://localhost:21001 (Public Auth)"
+    echo "    • Keratin Admin API:   http://localhost:21002 (Admin Auth)"
+    echo ""
+    echo "  🗄️  Infrastructure:"
+    echo "    • PostgreSQL:          localhost:5432"
+    echo "    • Redis:               localhost:6379"
 
     echo ""
-    print_status "Application User Credentials:"
-
-    # Function to query users from the database
-    get_users_by_type() {
-        local user_type="$1"
-        local password="$2"
-        local db_user="data_biologics_dev"
-        local db_pass="dev"
-        local db_name="dbio_primary_dev"
-        local db_host="localhost"
-        local db_port="5432"
-
-        # Query for users by type
-        PGPASSWORD="$db_pass" psql -h "$db_host" -U "$db_user" -d "$db_name" -t -c \
-            "SELECT email FROM staffs WHERE type = '$user_type' ORDER BY email;" 2>/dev/null | \
-        awk -v pw="$password" '{gsub(/^[ \t]+|[ \t]+$/, "", $0); if(length($0)>0) print "    • "$0}' 
-    }
-
-    # Provider Users
-    echo "  Provider Users (Password: 'Secret'):"
-    get_users_by_type "Provider" "Secret"
-    # Also include medical assistant if present
-    PGPASSWORD="dev" psql -h "localhost" -U "data_biologics_dev" -d "dbio_primary_dev" -t -c \
-        "SELECT email FROM staffs WHERE type = 'MedicalAssistant' ORDER BY email;" 2>/dev/null | \
-    awk '{gsub(/^[ \t]+|[ \t]+$/, "", $0); if(length($0)>0) print "    • "$0}'
+    print_status "👥 User Credentials & Quick Access:"
     echo ""
-
-    # Patient Users
-    echo "  Patient Users (Password: 'Secret'):"
-    PGPASSWORD="dev" psql -h "localhost" -U "data_biologics_dev" -d "dbio_primary_dev" -t -c \
-        "SELECT email FROM patients ORDER BY email;" 2>/dev/null | \
-    awk '{gsub(/^[ \t]+|[ \t]+$/, "", $0); if(length($0)>0) print "    • "$0}'
+    echo "  🏥 Provider Users (Staff Role - Access: Impact, Super Admin, Access):"
+    echo "    • provider1@example.com     Password: Secret"
+    echo "    • provider2@example.com     Password: Secret"
+    echo "    • provider3@example.com     Password: Secret"
+    echo "    • provider4@example.com     Password: Secret"
+    echo "    • medicalassistant@example.com  Password: Secret"
     echo ""
-
-    # Test Users (from seed, if available)
-    echo "  Test Users (Password: 'DataSecret'):"
-    PGPASSWORD="dev" psql -h "localhost" -U "data_biologics_dev" -d "dbio_primary_dev" -t -c \
-        "SELECT email FROM staffs WHERE type = 'Test' ORDER BY email;" 2>/dev/null | \
-    awk '{gsub(/^[ \t]+|[ \t]+$/, "", $0); if(length($0)>0) print "    • "$0}'
+    echo "  🏥 Patient Users (Patient Role - Access: Patient Portal only):"
+    echo "    • patient1@example.com      Password: Secret"
+    echo "    • patient2@example.com      Password: Secret"
+    echo "    • patient3@example.com      Password: Secret"
+    echo "    • patient4@example.com      Password: Secret"
     echo ""
-
-    echo "  Development Bypass Token: dataBiologicsDEVteam"
+    echo "  🧪 Development Users (Auth-only - Password: DataSecret):"
+    echo "    • kate@example.com"
+    echo "    • dorothy@example.com"
+    echo "    • mary@example.com"
+    echo "    • marty@example.com"
     echo ""
-    print_status "Database Credentials:"
-    echo "  Database User: databiologics"
-    echo "  Database Password: databiologics123"
-    echo "  Database Name: databiologics"
-    echo "  Auth Database Password: dev"
+    echo "  🔧 System Credentials:"
+    echo "    • Keratin AuthN Admin:      admin / admin123"
+    echo "    • PostgreSQL:               data_biologics_dev / dev"
+    echo "    • API Bypass Token:         dataBiologicsDEVteam"
     echo ""
-    print_status "Keratin AuthN Credentials:"
-    echo "  Admin Username: admin"
-    echo "  Admin Password: admin123"
-    echo "  Public URL: http://localhost:21003"
-    echo "  Admin API URL: http://localhost:21002"
+    print_status "🚀 Quick Start Guide by User Role:"
+    echo ""
+    echo "  🏥 Staff Users (Provider/Medical):"
+    echo "    • Impact Dashboard          http://localhost:3000"
+    echo "      Login: provider1@example.com / Secret"
+    echo "      Login: provider2@example.com / Secret"
+    echo "      Login: medicalassistant@example.com / Secret"
+    echo ""
+    echo "  🏥 Patient Users:"
+    echo "    • Patient Portal            http://localhost:3002"
+    echo "      Login: patient1@example.com / Secret"
+    echo "      Login: patient2@example.com / Secret"
+    echo ""
+    echo "  ⚠️  Special Access (No users currently assigned):"
+    echo "    • Super Admin               http://localhost:3001 (requires SuperAdmin role)"
+    echo "    • Access Management         http://localhost:3003 (requires AccessUser role)"
+    echo ""
+    print_status "📚 For complete documentation:"
+    echo "  • README.md - Setup and usage instructions"
+    echo "  • QUICK_START.md - Quick reference guide"
+    echo "  • URLS_AND_CREDENTIALS.md - Complete reference"
 
     echo ""
     print_status "Useful commands:"
@@ -397,7 +455,7 @@ wait_for_services_ready() {
     # Wait for backend to be ready
     print_status "Waiting for backend to be ready..."
     for i in {1..60}; do
-        if curl -s http://localhost:21001/health >/dev/null 2>&1; then
+        if curl -s http://localhost:21003/health_check >/dev/null 2>&1; then
             print_success "Backend is ready!"
             break
         fi
@@ -410,7 +468,7 @@ wait_for_services_ready() {
     # Wait for Keratin AuthN to be ready
     print_status "Waiting for Keratin AuthN to be ready..."
     for i in {1..60}; do
-        if curl -s http://localhost:21003/health >/dev/null 2>&1; then
+        if curl -s http://localhost:21001/session >/dev/null 2>&1; then
             print_success "Keratin AuthN is ready!"
             break
         fi
@@ -433,9 +491,13 @@ show_status() {
     
     echo ""
     print_status "Application URLs:"
-    echo "  Frontend: http://localhost:3000"
-    echo "  Backend API: http://localhost:21001"
-    echo "  Keratin AuthN: http://localhost:21003 (Public) / http://localhost:21002 (Admin)"
+    echo "  UI Modules:"
+    echo "    • dbio-impact: http://localhost:3000"
+    echo "    • dbio-super-admin: http://localhost:3001"
+    echo "    • dbio-patient: http://localhost:3002"
+    echo "    • dbio-access: http://localhost:3003"
+    echo "  Backend API: http://localhost:21003"
+    echo "  Keratin AuthN: http://localhost:21001 (Public) / http://localhost:21002 (Admin)"
     echo "  Database: localhost:5432"
     echo "  Redis: localhost:6379"
     

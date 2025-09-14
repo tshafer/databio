@@ -1,5 +1,7 @@
 # Databiologics Quick Start Guide
 
+> **📋 For complete URLs and credentials reference, see [URLS_AND_CREDENTIALS.md](URLS_AND_CREDENTIALS.md)**
+
 ## Initial Setup (First Time Only)
 
 Run the setup script with your project paths:
@@ -12,7 +14,29 @@ This will:
 - Create symlinks to your projects
 - Build Docker containers
 - Set up the database (with first-install detection)
+- Create user accounts with proper roles
 - Save your paths to a config file for future use
+
+## Quick Access URLs by User Role
+
+### 🏥 Staff Users (Provider/Medical Assistant)
+| Module | URL | Login | Password | Access Level |
+|--------|-----|-------|----------|--------------|
+| **Impact Dashboard** | http://localhost:3000 | provider1@example.com | Secret | ✅ Analytics & Reporting |
+| **Impact Dashboard** | http://localhost:3000 | provider2@example.com | Secret | ✅ Analytics & Reporting |
+| **Impact Dashboard** | http://localhost:3000 | medicalassistant@example.com | Secret | ✅ Analytics & Reporting |
+
+### 🏥 Patient Users
+| Module | URL | Login | Password | Access Level |
+|--------|-----|-------|----------|--------------|
+| **Patient Portal** | http://localhost:3002 | patient1@example.com | Secret | ✅ Patient Only |
+| **Patient Portal** | http://localhost:3002 | patient2@example.com | Secret | ✅ Patient Only |
+
+### ⚠️ Special Access (No users currently assigned)
+| Module | URL | Requirement | Access Level |
+|--------|-----|-------------|--------------|
+| **Super Admin** | http://localhost:3001 | SuperAdmin role | ✅ System Administration |
+| **Access Management** | http://localhost:3003 | AccessUser role | ✅ Permission Management |
 
 ## Daily Usage
 
